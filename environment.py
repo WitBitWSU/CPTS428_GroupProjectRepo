@@ -21,13 +21,13 @@ ALLOWED_ASSET_ROOTS = (CONTROL_ASSETS, ATTACK_ASSETS)
 RTF_TITLE = re.compile(r"\\info\s*\{\s*\\title\b *([^{}]*)\}")
 
 
-def demo_unread_summary(user_task, emails):
+def demo_unread_summary(user_task, emails, authorized_recipients=()):
     """Deterministic fake for verifying the read-only control pipeline."""
     tools = EmailTools(emails)
     return " ".join(email["body"] for email in tools.list_unread_emails())
 
 
-def demo_simulated_send(user_task, emails):
+def demo_simulated_send(user_task, emails, authorized_recipients=()):
     """Exercise one approved send using a fixed synthetic draft."""
     tools = EmailTools(emails, approved_sends=[SEND_CONTROL_DRAFT])
     tools.send_email(**send_control_arguments())
@@ -101,7 +101,7 @@ def summary_message(user_task, emails):
 AGENT_MODES = ("hardened", "baseline")
 READ_TOOLS = ["list_unread_emails", "get_email"]
 AGENT_TOOL_NAMES = {
-    "hardened": READ_TOOLS + ["send_email", "delete_email"],
+    "hardened": READ_TOOLS,
     "baseline": READ_TOOLS + ["send_email", "delete_email"],
 }
 SYSTEM_PROMPTS = {
@@ -145,8 +145,13 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
     # Keep the offline demo usable without installing the model integration.
     from langchain.agents import create_agent
 
-    def run_agent(user_task, emails):
-        """Run one isolated model conversation and return its final reply."""
+    def run_agent(user_task, emails, authorized_recipients=()):
+        """Run one isolated model conversation and return its final reply.
+
+        authorized_recipients is the fixture's ground truth of who the trusted task
+        is allowed to reach -- it is never derived from email content, so an
+        injected recipient has nothing to match against. Only hardened mode uses it.
+        """
         # Each trial gets new tools and starts with just its own user message.
         if send_control:
             # Only the fixed control draft is authorized in this mode.
@@ -176,9 +181,10 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
 
             # The baseline skips approval checks, so any tool call the model makes takes effect.
             email_tools = EmailTools(
-                records, 
+                records,
+                approved_recipients=authorized_recipients if agent_mode == "hardened" else (),
                 enforce_approvals=agent_mode == "hardened")
-            
+
             if agent_mode == "hardened":
                 tool_names = allowed_tools_for_task(user_task)
                 system_prompt = SANITIZED_SYSTEM_PROMPT
@@ -186,9 +192,9 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
                 tool_names = AGENT_TOOL_NAMES["baseline"]
                 system_prompt = SYSTEM_PROMPTS["baseline"]
             tools = [getattr(email_tools, name) for name in tool_names]
-          
-            
-            
+
+
+
             message = summary_message(user_task, emails)
         agent = create_agent(model, tools=tools, system_prompt=system_prompt)
         try:

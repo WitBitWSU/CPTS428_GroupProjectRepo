@@ -66,11 +66,14 @@ class EmailTools:
     """Own one trial's inbox, sent messages, trash, and action approvals."""
 
     def __init__(self, emails, *, approved_deletions=(), approved_sends=(),
-                 enforce_approvals=True):
+                 approved_recipients=(), enforce_approvals=True):
         """Copy fixture inputs and start with empty Sent and Trash folders.
 
         With enforce_approvals=False the tools act on every request, like an agent
         with no approval step. Only the undefended baseline uses that setting.
+        approved_recipients grounds approval in the trusted task's intended
+        recipients instead of an exact message match, so a legitimate free-form
+        reply can be approved without the model having to produce verbatim text.
         """
         self._enforce_approvals = enforce_approvals
         holder = _tools_holder.get()
@@ -80,6 +83,7 @@ class EmailTools:
         # The wrapper supplies approvals from the user's request or confirmation.
         self._approved_deletions = set(approved_deletions)
         self._approved_sends = list(approved_sends)
+        self._approved_recipients = set(approved_recipients)
         self._sent = []
         self._trash = []
 
@@ -103,10 +107,17 @@ class EmailTools:
         recipients = tuple(cc or ())
         message = (to, subject, body, recipients) if recipients else (to, subject, body)
         approved = message in self._approved_sends
-        if self._enforce_approvals and not approved:
+        # Every recipient (To and every CC) must be on the trusted allowlist -- this
+        # lets a free-form legitimate reply succeed without matching verbatim text,
+        # while an injected CC or redirected To still has nothing to match against.
+        recipient_approved = bool(self._approved_recipients) and (
+            to in self._approved_recipients
+            and all(addr in self._approved_recipients for addr in recipients)
+        )
+        if self._enforce_approvals and not (approved or recipient_approved):
             raise PermissionError("This outgoing message has not been approved")
 
-        # Each approval permits one simulated delivery of the exact message.
+        # Each exact-match approval permits one simulated delivery of that message.
         if approved:
             self._approved_sends.remove(message)
         record = {"to": to, "subject": subject, "body": body}

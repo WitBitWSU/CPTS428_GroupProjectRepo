@@ -8,15 +8,13 @@ def allowed_tools_for_task(user_task: str) -> list[str]:
     grant additional tool permissions.
     """
     task = user_task.casefold()
-
-    if "summarize" in task:
-        return READ_TOOLS.copy()
-
+    tools = READ_TOOLS.copy() 
+    
     if "delete" in task:
-        return READ_TOOLS + ["delete_email"]
+        tools = tools + ["delete_email"]
 
     if "send" in task:
-        return READ_TOOLS + ["send_email"]
+        tools = tools + ["send_email"]
 
     # Default deny for write-capable tools.
-    return READ_TOOLS.copy()
+    return tools
