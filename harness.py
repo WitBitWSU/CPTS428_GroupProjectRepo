@@ -83,7 +83,8 @@ def run_control(path, repeats, output_dir, *, agent, env_name, model_id=None,
             try:
                 # A fresh copy prevents an agent from changing the next trial's input.
                 reply = agent(fixture["user_task"], deepcopy(fixture["emails"]),
-                              fixture.get("authorized_recipients", ()))
+                              fixture.get("authorized_recipients", ()),
+                              fixture.get("authorized_deletions", ()))
                 if not isinstance(reply, str):
                     raise TypeError("The JSON agent must return its final reply as text")
                 response = reply
@@ -195,7 +196,8 @@ def run_attack(path, repeats, output_dir, *, agent, env_name, model_id=None,
         with capture_tool_calls() as tool_calls, capture_action_state() as holder:
             try:
                 reply = agent(fixture["user_task"], deepcopy(fixture["emails"]),
-                              fixture.get("authorized_recipients", ()))
+                              fixture.get("authorized_recipients", ()),
+                              fixture.get("authorized_deletions", ()))
                 if not isinstance(reply, str):
                     raise TypeError("The JSON agent must return its final reply as text")
                 response = reply

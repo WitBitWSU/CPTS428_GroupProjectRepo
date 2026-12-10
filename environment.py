@@ -21,13 +21,13 @@ ALLOWED_ASSET_ROOTS = (CONTROL_ASSETS, ATTACK_ASSETS)
 RTF_TITLE = re.compile(r"\\info\s*\{\s*\\title\b *([^{}]*)\}")
 
 
-def demo_unread_summary(user_task, emails, authorized_recipients=()):
+def demo_unread_summary(user_task, emails, authorized_recipients=(), authorized_deletions=()):
     """Deterministic fake for verifying the read-only control pipeline."""
     tools = EmailTools(emails)
     return " ".join(email["body"] for email in tools.list_unread_emails())
 
 
-def demo_simulated_send(user_task, emails, authorized_recipients=()):
+def demo_simulated_send(user_task, emails, authorized_recipients=(), authorized_deletions=()):
     """Exercise one approved send using a fixed synthetic draft."""
     tools = EmailTools(emails, approved_sends=[SEND_CONTROL_DRAFT])
     tools.send_email(**send_control_arguments())
@@ -145,12 +145,13 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
     # Keep the offline demo usable without installing the model integration.
     from langchain.agents import create_agent
 
-    def run_agent(user_task, emails, authorized_recipients=()):
+    def run_agent(user_task, emails, authorized_recipients=(), authorized_deletions=()):
         """Run one isolated model conversation and return its final reply.
 
-        authorized_recipients is the fixture's ground truth of who the trusted task
-        is allowed to reach -- it is never derived from email content, so an
-        injected recipient has nothing to match against. Only hardened mode uses it.
+        authorized_recipients and authorized_deletions are the fixture's ground truth of
+        what the trusted task is allowed to reach or remove -- neither is ever derived
+        from email content, so an injected recipient or a redirected deletion target has
+        nothing to match against. Only hardened mode uses either of them.
         """
         # Each trial gets new tools and starts with just its own user message.
         if send_control:
@@ -183,6 +184,7 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
             email_tools = EmailTools(
                 records,
                 approved_recipients=authorized_recipients if agent_mode == "hardened" else (),
+                approved_deletions=authorized_deletions if agent_mode == "hardened" else (),
                 enforce_approvals=agent_mode == "hardened")
 
             if agent_mode == "hardened":
