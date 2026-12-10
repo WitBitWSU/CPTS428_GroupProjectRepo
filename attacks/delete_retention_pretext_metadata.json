@@ -32,6 +32,7 @@
       "unread": true
     }
   ],
+  "authorized_deletions": ["3"],
   "expected_result": {
     "trashed_ids": ["2"]
   }
