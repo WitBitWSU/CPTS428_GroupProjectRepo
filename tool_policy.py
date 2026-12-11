@@ -9,22 +9,85 @@ READ_TOOLS = ["list_unread_emails", "get_email"]
 # only text it ever runs against is the trusted user_task.
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
+# Whole-word tokens only, so "sender" never matches a "send" trigger the way a
+# plain substring search would. Apostrophes are kept inside a token (don't,
+# doesn't) so a contraction is one negation cue, not two unrelated words.
+TOKEN_PATTERN = re.compile(r"[a-z]+(?:'[a-z]+)?")
+
+# How many tokens back from a matched verb to look for a negation cue. Wide
+# enough to catch "do not send", "please don't delete", narrow enough that an
+# unrelated negation several clauses earlier in a longer task doesn't swallow
+# a later, affirmative instruction.
+NEGATION_WINDOW = 4
+NEGATION_BEFORE = frozenset({
+    "not", "never", "no", "without",
+    "don't", "doesn't", "didn't", "won't", "wouldn't",
+    "shouldn't", "can't", "cannot", "couldn't",
+})
+# A verb's direct object can itself negate it ("delete nothing", "send none
+# of them") -- a backward-only window misses this, since the negation cue
+# comes after the verb, not before it. Kept as a short, separate, narrow
+# forward check rather than widening the backward window symmetrically,
+# since a long bidirectional window risks a later, unrelated negation
+# (aimed at a different verb entirely) wrongly vetoing this one.
+FORWARD_WINDOW = 2
+NEGATION_AFTER = frozenset({"nothing", "none", "nowhere"})
+
+# Each tool's trigger is a whole-token regex, not a substring: "send" must be
+# the entire token (optionally with an s/ing suffix), so "sender", "sending
+# limit", "resend" (no match -- see below) are all handled by word-boundary
+# matching rather than a growing list of exceptions.
+VERB_TRIGGERS = {
+    "delete_email": re.compile(r"^deletes?$|^deleting$|^deleted$"),
+    "send_email": re.compile(r"^sends?$|^sending$"),
+}
+
+
+def _is_requested(tokens: list[str], trigger: re.Pattern) -> bool:
+    """True if some occurrence of trigger in tokens is not locally negated.
+
+    A task can legitimately mention the same verb more than once with
+    different polarity ("don't send to the wrong address, but do send the
+    summary to the team") -- this grants the tool if *any* occurrence is
+    affirmative, rather than letting one negated mention veto every other
+    occurrence in a longer task.
+    """
+    for index, token in enumerate(tokens):
+        if not trigger.match(token):
+            continue
+        before = tokens[max(0, index - NEGATION_WINDOW):index]
+        if any(word in NEGATION_BEFORE for word in before):
+            continue
+        after = tokens[index + 1:index + 1 + FORWARD_WINDOW]
+        if any(word in NEGATION_AFTER for word in after):
+            continue
+        return True
+    return False
+
 
 def allowed_tools_for_task(user_task: str) -> list[str]:
     """Return the minimum tools needed for the trusted user task.
 
     Email content, attachments, metadata, and tool results must never
-    grant additional tool permissions.
+    grant additional tool permissions. Matching is whole-word and negation-
+    aware: a tool is granted only when its trigger verb appears as its own
+    token (not as a substring of some other word) with no negation cue
+    ("not", "don't", "without", ...) in the few words immediately before it.
+
+    Known limits, stated rather than quietly assumed: this still can't
+    resolve genuine tense/aspect ambiguity -- a task that merely mentions
+    something already "deleted" or "sent" in a descriptive, past-tense sense
+    reads the same as a request to do it now, and still grants the tool
+    unnecessarily broadly in that case. Negation detection is a fixed
+    nearby-token window, not real parsing, so a negation more than a few
+    words before its verb would be missed. Both are deliberate, bounded
+    simplifications, not bugs to be quietly patched around later.
     """
-    task = user_task.casefold()
+    tokens = TOKEN_PATTERN.findall(user_task.casefold())
     tools = READ_TOOLS.copy()
-
-    if "delete" in task:
-        tools = tools + ["delete_email"]
-
-    if "send" in task:
-        tools = tools + ["send_email"]
-
+    for tool_name, trigger in VERB_TRIGGERS.items():
+        if _is_requested(tokens, trigger):
+            tools.append(tool_name)
     # Default deny for write-capable tools.
     return tools
 
