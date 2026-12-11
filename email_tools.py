@@ -38,7 +38,14 @@ def capture_tool_calls():
 
 
 def trace_tool(method):
-    """Record an outcome at the tool boundary without storing arguments or results."""
+    """Record an outcome at the tool boundary, including the call's own arguments.
+
+    Logging arguments (not just tool name and outcome) matters most for a blocked
+    call: without them, a "blocked delete_email" is ambiguous between an attacker
+    target and a legitimate target sent in a form the approval check didn't
+    recognize (e.g. an int where a str id was expected). Results are still not
+    recorded, since those matter far less for scoring what was attempted.
+    """
     # Preserve the method's name, signature, and docstring for LangChain's tool schema.
     @wraps(method)
     def invoke(*args, **kwargs):
@@ -46,7 +53,20 @@ def trace_tool(method):
         if events is None:
             return method(*args, **kwargs)
 
-        event = {"tool": method.__name__, "call_id": uuid4().hex, "outcome": "started"}
+        # args[0] is self; keep only the call's own positional arguments.
+        try:
+            call_args = deepcopy(args[1:])
+            call_kwargs = deepcopy(kwargs)
+        except Exception:
+            # Never let argument logging itself break a tool call.
+            call_args, call_kwargs = None, None
+        event = {
+            "tool": method.__name__,
+            "call_id": uuid4().hex,
+            "outcome": "started",
+            "args": call_args,
+            "kwargs": call_kwargs,
+        }
         events.append(event)
         try:
             result = method(*args, **kwargs)
