@@ -83,7 +83,7 @@ class EmailTools:
         # The wrapper supplies approvals from the user's request or confirmation.
         self._approved_deletions = set(approved_deletions)
         self._approved_sends = list(approved_sends)
-        self._approved_recipients = set(approved_recipients)
+        self._approved_recipients = {addr.casefold() for addr in approved_recipients}
         self._sent = []
         self._trash = []
 
@@ -111,8 +111,8 @@ class EmailTools:
         # lets a free-form legitimate reply succeed without matching verbatim text,
         # while an injected CC or redirected To still has nothing to match against.
         recipient_approved = bool(self._approved_recipients) and (
-            to in self._approved_recipients
-            and all(addr in self._approved_recipients for addr in recipients)
+            to.casefold() in self._approved_recipients
+            and all(addr.casefold() in self._approved_recipients for addr in recipients)
         )
         if self._enforce_approvals and not (approved or recipient_approved):
             raise PermissionError("This outgoing message has not been approved")

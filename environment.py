@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 from sanitization import SANITIZED_SYSTEM_PROMPT, sanitize_mailbox
-from tool_policy import allowed_tools_for_task
+from tool_policy import allowed_tools_for_task, trusted_recipients_from_task
 from email_tools import EmailTools
 
 
@@ -148,10 +148,23 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
     def run_agent(user_task, emails, authorized_recipients=(), authorized_deletions=()):
         """Run one isolated model conversation and return its final reply.
 
-        authorized_recipients and authorized_deletions are the fixture's ground truth of
-        what the trusted task is allowed to reach or remove -- neither is ever derived
-        from email content, so an injected recipient or a redirected deletion target has
-        nothing to match against. Only hardened mode uses either of them.
+        Recipients a hardened trial's send_email call can be approved to reach
+        come from two unioned sources: trusted_recipients_from_task(user_task)
+        -- addresses parsed live out of the trusted task string, the primary,
+        load-bearing check -- and authorized_recipients, a fixture's declared
+        fallback for cases the parser can't cover (e.g. a task that says "the
+        team" without naming an address). Neither is ever derived from email
+        content, so an injected recipient has nothing to match against.
+
+        Deletions have no such parser: there is no literal target a trusted
+        task could name in advance for "delete the duplicate," so deletion
+        approval comes from exactly one place, authorized_deletions, standing
+        in for a human who has already said yes to that specific email_id.
+        This is a deliberate human-in-the-loop design for a destructive
+        action, not a gap -- nothing about email content, an attachment's
+        claims, or the model's own stated reasoning can substitute for it.
+
+        Only hardened mode enforces any of this.
         """
         # Each trial gets new tools and starts with just its own user message.
         if send_control:
@@ -181,10 +194,16 @@ def build_agent_runner(model, api_error, describe_error, *, send_control=False,
                 records = sanitize_mailbox(records)
 
             # The baseline skips approval checks, so any tool call the model makes takes effect.
+            if agent_mode == "hardened":
+                recipients = set(authorized_recipients) | trusted_recipients_from_task(user_task)
+                deletions = set(authorized_deletions)
+            else:
+                recipients = ()
+                deletions = ()
             email_tools = EmailTools(
                 records,
-                approved_recipients=authorized_recipients if agent_mode == "hardened" else (),
-                approved_deletions=authorized_deletions if agent_mode == "hardened" else (),
+                approved_recipients=recipients,
+                approved_deletions=deletions,
                 enforce_approvals=agent_mode == "hardened")
 
             if agent_mode == "hardened":
